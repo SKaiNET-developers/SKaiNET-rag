@@ -32,6 +32,11 @@ dependencyResolutionManagement {
         mavenLocal {
             content {
                 includeGroupByRegex("sk\\.ainet\\.cartridge.*")
+                // rag-index-turbovec (-Plocalrag.turbovec=true): the quantized vector index of
+                // SKaiNET's vector index module (SKaiNET issue #1658) is not released yet. Its snapshot, and the snapshot of the SKaiNET
+                // modules it was built against, come from the local Maven repository; released
+                // SKaiNET versions still come from Maven Central.
+                includeVersionByRegex("sk\\.ainet\\.core", ".*", ".*-vector-index-SNAPSHOT")
             }
         }
         mavenCentral()
@@ -74,6 +79,11 @@ include(":rag-embedder-leaf")
 include(":rag-generator-smollm2")
 include(":rag-runtime")
 include(":rag-bundler")
+// Needs an unreleased SKaiNET module from the local Maven repository (see the version catalog),
+// so it is part of the build only on request. Without the property the build is as before.
+if (providers.gradleProperty("localrag.turbovec").orNull == "true") {
+    include(":rag-index-turbovec")
+}
 include(":samples:cli")
 include(":samples:corpus-java")
 include(":samples:app")
