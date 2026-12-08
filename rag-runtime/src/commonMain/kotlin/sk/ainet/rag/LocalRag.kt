@@ -15,6 +15,7 @@ import sk.ainet.rag.core.agent.RagLog
 import sk.ainet.rag.core.bundle.Bundle
 import sk.ainet.rag.core.bundle.BundleCodec
 import sk.ainet.rag.core.index.VectorIndex
+import sk.ainet.rag.core.index.VectorIndexProvider
 import sk.ainet.rag.core.retrieve.Retriever
 import sk.ainet.rag.core.retrieve.SingleFlight
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,9 @@ import kotlinx.coroutines.withContext
  * block's model id picks one of the configured [EmbedderProvider]s (the weight-free SKaiNET
  * hashed-projection embedder by default; embedding cartridges add theirs). No provider for the
  * id, a parity mismatch, or no block at all means BM25-only retrieval — a supported state, not
- * an error.
+ * an error. A bundle with a prebuilt vector index is searched through the matching
+ * [VectorIndexProvider] of [Config.vectorIndexes]; without one the float vectors are used if
+ * the bundle has them.
  */
 class LocalRag(private val config: Config) {
 
@@ -47,6 +50,11 @@ class LocalRag(private val config: Config) {
          * matters only when two providers claim the same id (first wins).
          */
         val embedders: List<EmbedderProvider> = listOf(SkaiNetQueryEmbedder.Provider),
+        /**
+         * The prebuilt vector index formats this host compiled in, matched against the
+         * manifest's vector index format. Empty by default: a bundle's float vectors need none.
+         */
+        val vectorIndexes: List<VectorIndexProvider> = emptyList(),
     )
 
     private val stateFlow = MutableStateFlow<LocalRagState>(LocalRagState.Idle)
@@ -62,11 +70,7 @@ class LocalRag(private val config: Config) {
         try {
             val loaded = withContext(Dispatchers.Default) { BundleCodec.decode(config.loadBundle()) }
             val chosenEmbedder = createEmbedder(loaded)
-            val vectorIndex = if (chosenEmbedder != null && loaded.vectors != null) {
-                VectorIndex(loaded.vectors!!, loaded.manifest.embedding!!.dimensions)
-            } else {
-                null
-            }
+            val vectorIndex = if (chosenEmbedder != null) openVectorIndex(loaded) else null
             bundle = loaded
             embedder = chosenEmbedder
             retriever = Retriever(loaded, vectorIndex, config.appVersion)
@@ -132,6 +136,30 @@ class LocalRag(private val config: Config) {
             return null
         }
         return provider.create(embedding) { reason -> RagLog.w(TAG, reason) }
+    }
+
+    /**
+     * The bundle's prebuilt index if a configured provider reads its format, else an exhaustive
+     * index over its float vectors, else none (BM25 only).
+     */
+    private fun openVectorIndex(bundle: Bundle): VectorIndex? {
+        val dimensions = bundle.manifest.embedding!!.dimensions
+        val info = bundle.manifest.vectorIndex
+        val payload = bundle.vectorIndex
+        if (info != null && payload != null) {
+            val provider = config.vectorIndexes.firstOrNull { it.format == info.format }
+            if (provider != null) {
+                val index = provider.open(payload, info, dimensions, bundle.manifest.chunkCount)
+                check(index.dimensions == dimensions && index.chunkCount == bundle.manifest.chunkCount) {
+                    "the `${info.format}` vector index holds ${index.chunkCount} vectors of " +
+                        "${index.dimensions} dimensions, the bundle ${bundle.manifest.chunkCount} chunks of $dimensions"
+                }
+                return index
+            }
+            val fallback = if (bundle.vectors != null) "using the float vectors" else "retrieving with BM25 only"
+            RagLog.w(TAG, "no vector index provider for format `${info.format}`, $fallback")
+        }
+        return bundle.vectors?.let { VectorIndex(it, dimensions) }
     }
 
     private companion object {

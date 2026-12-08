@@ -120,4 +120,14 @@ class RetrievalTest {
     fun `an unparseable app version hides nothing`() {
         assertTrue(VersionFilter.matches("nightly", minimum = "4.2", maximum = null))
     }
+
+    @Test
+    fun `the VectorIndex factory builds the exhaustive index`() {
+        val vectors = floatArrayOf(1f, 0f, 0f, 1f, 0.6f, 0.8f)
+        val index: VectorIndex = VectorIndex(vectors, dimensions = 2)
+        assertTrue(index is sk.ainet.rag.core.index.ExhaustiveVectorIndex)
+        assertEquals(3, index.chunkCount)
+        assertEquals(2, index.dimensions)
+        assertEquals(listOf(0, 2), index.search(floatArrayOf(1f, 0f), topK = 5).map { it.chunkIndex })
+    }
 }

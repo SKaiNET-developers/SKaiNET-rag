@@ -3,7 +3,10 @@ package sk.ainet.rag.core
 import sk.ainet.rag.core.bundle.BundleCodec
 import sk.ainet.rag.core.bundle.BundleFormatException
 import sk.ainet.rag.core.bundle.Cluster
+import sk.ainet.rag.core.bundle.BundleManifest
 import sk.ainet.rag.core.bundle.EmbeddingInfo
+import sk.ainet.rag.core.bundle.EncodedVectorIndex
+import sk.ainet.rag.core.bundle.VectorIndexInfo
 import sk.ainet.rag.core.bundle.StoredChunk
 import sk.ainet.rag.core.text.Tokenizer
 import kotlin.test.Test
@@ -196,5 +199,94 @@ class BundleCodecTest {
         }
         // And decoding intact bytes still works after the failed encode.
         assertNotNull(BundleCodec.decode(bytes).vectors)
+    }
+
+    // ---- format version 3: the optional vectors.index section ----------------------------
+
+    private fun encode(vectors: FloatArray?, index: EncodedVectorIndex?): ByteArray = BundleCodec.encode(
+        chunks = Fixture.chunks,
+        vectors = vectors,
+        clusters = emptyList(),
+        contentVersion = 1,
+        builtAt = "2026-12-08T00:00:00Z",
+        embedding = embedding,
+        vectorIndex = index,
+    )
+
+    private fun index() = EncodedVectorIndex("test-format", ByteArray(300) { (it * 7).toByte() })
+
+    @Test
+    fun `a bundle without a vector index is still version 2 with the same bytes`() {
+        val before = BundleCodec.encode(
+            chunks = Fixture.chunks,
+            vectors = vectors(),
+            clusters = emptyList(),
+            contentVersion = 1,
+            builtAt = "2026-12-08T00:00:00Z",
+            embedding = embedding,
+        )
+        assertTrue(before.contentEquals(encode(vectors(), null)))
+        val bundle = BundleCodec.decode(before)
+        assertEquals(BundleManifest.SECTIONS_FORMAT_VERSION, bundle.manifest.bundleFormatVersion)
+        assertNull(bundle.manifest.vectorIndex)
+        assertNull(bundle.vectorIndex)
+        // Neither the block nor a null placeholder is written.
+        assertTrue("vectorIndex" !in before.decodeToString(8, 600))
+        assertTrue("\"bundleFormatVersion\":2" in before.decodeToString(8, 600))
+    }
+
+    @Test
+    fun `a vector index round trips and makes the bundle version 3`() {
+        val bytes = encode(vectors(), index())
+        val bundle = BundleCodec.decode(bytes)
+        assertEquals(3, bundle.manifest.bundleFormatVersion)
+        assertEquals(BundleManifest.CURRENT_FORMAT_VERSION, bundle.manifest.bundleFormatVersion)
+        assertEquals(VectorIndexInfo("test-format"), bundle.manifest.vectorIndex)
+        assertTrue(index().payload.contentEquals(bundle.vectorIndex!!))
+        assertTrue(vectors().contentEquals(bundle.vectors!!))
+        assertTrue(bytes.contentEquals(encode(vectors(), index())), "encoding must be deterministic")
+    }
+
+    @Test
+    fun `a vector index can replace the float vectors`() {
+        val bundle = BundleCodec.decode(encode(null, index()))
+        assertNull(bundle.vectors)
+        assertNotNull(bundle.vectorIndex)
+        assertEquals(embedding, bundle.manifest.embedding)
+    }
+
+    @Test
+    fun `refuses a vector index without an embedding block`() {
+        assertFailsWith<IllegalArgumentException> {
+            BundleCodec.encode(
+                chunks = Fixture.chunks,
+                vectors = null,
+                clusters = emptyList(),
+                contentVersion = 1,
+                builtAt = "now",
+                embedding = null,
+                vectorIndex = index(),
+            )
+        }
+    }
+
+    @Test
+    fun `refuses a manifest and a section that disagree about the vector index`() {
+        // The section name is the same length as "vectors.inde_": renaming it in place hides the
+        // section from the reader while the manifest still names it.
+        val bytes = encode(null, index())
+        val name = "vectors.index".encodeToByteArray()
+        val at = (0..bytes.size - name.size).last { start -> name.indices.all { bytes[start + it] == name[it] } }
+        bytes[at + name.size - 1] = '_'.code.toByte()
+        assertFailsWith<BundleFormatException> { BundleCodec.decode(bytes) }
+    }
+
+    @Test
+    fun `refuses a version newer than this build`() {
+        val bytes = encode(null, index())
+        val field = "\"bundleFormatVersion\":3".encodeToByteArray()
+        val at = (0..bytes.size - field.size).first { start -> field.indices.all { bytes[start + it] == field[it] } }
+        bytes[at + field.size - 1] = '4'.code.toByte()
+        assertFailsWith<BundleFormatException> { BundleCodec.decode(bytes) }
     }
 }
