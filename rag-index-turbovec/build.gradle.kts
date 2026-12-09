@@ -22,6 +22,7 @@ kotlin {
             api(project(":rag-core"))
             // The quantized index of SKaiNET (skainet-index-turbovec). It brings skainet-lang-core with it;
             // no backend, no model.
+            implementation(project.dependencies.platform(libs.skainet.bom))
             implementation(libs.skainet.index.turbovec)
         }
     }

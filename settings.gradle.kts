@@ -74,11 +74,7 @@ include(":rag-embedder-leaf")
 include(":rag-generator-smollm2")
 include(":rag-runtime")
 include(":rag-bundler")
-// Needs a newer SKaiNET than the rest of this build uses (see the version catalog), so it is
-// part of the build only on request. Without the property the build is as before.
-if (providers.gradleProperty("localrag.turbovec").orNull == "true") {
-    include(":rag-index-turbovec")
-}
+include(":rag-index-turbovec")
 include(":samples:cli")
 include(":samples:corpus-java")
 include(":samples:app")

@@ -10,7 +10,7 @@ group = "sk.ainet.rag"
 version = "0.1.0"
 
 skainet {
-    // SKaiNET 0.57.0 ships Java 21 bytecode; the whole skeleton standardizes on it.
+    // SKaiNET ships Java 21 bytecode; the whole skeleton standardizes on it.
     jvmTarget = JvmTarget.JVM_21
     // The core began as a port; explicit API mode is a follow-up, not a day-one gate.
     explicitApi = false

@@ -22,7 +22,7 @@ jvm artifacts; D8 dexes Java 21 bytecode; the browser runs the retrieval stack a
 | `rag-core` | commonMain retrieval stack: tokenizer, Markdown chunker, BM25 inverted index with a **binary sparse (CSR-style) on-disk codec**, brute-force vector index, reciprocal-rank fusion, the **LRB2 bundle container**, embedding-parity contract, output gate, and the `TOOL:`/`ANSWER:` agent loop behind `Embedder`/`Generator` seams. |
 | `rag-embedder-skainet` | The deterministic hashed-random-projection embedder on SKaiNET tensors (`skainet-hrp-v1`, 256-d). The floor that makes hybrid retrieval testable, and the weight-free default every target has. |
 | `rag-embedder-leaf` | The first **neural** embedder: MongoDB's `mdbr-leaf-ir` (768-d) arriving as the `embedding-leaf-skainet` **cartridge from `~/.m2`** — the first model this skeleton consumes exactly the way the cartridge story says models are distributed. jvm + macosArm64 (tracking the cartridge's targets; iOS waits on upstream klibs). Needs the pinned model snapshot on disk; without it the bundle degrades to BM25 with a logged reason. |
-| `rag-index-turbovec` | **Opt-in** (`-Plocalrag.turbovec=true`): a quantized `VectorIndex`, SKaiNET's `TurboQuantIndex` (a port of the Rust library turbovec), 2 to 4 bits per dimension instead of 32. Built at bundle time, carried in the bundle's `vectors.index` section, opened at run time through a `VectorIndexProvider`. Uses `skainet-index-turbovec` 0.68.0 from Maven Central, a newer SKaiNET than the rest of this build; without the property the build does not see this module. |
+| `rag-index-turbovec` | A quantized `VectorIndex`, SKaiNET's `TurboQuantIndex` (a port of the Rust library turbovec), 2 to 4 bits per dimension instead of 32. Built at bundle time, carried in the bundle's `vectors.index` section, opened at run time through a `VectorIndexProvider`. Uses `skainet-index-turbovec` from the SKaiNET BOM. |
 | `rag-runtime` | The `LocalRag` facade: bundle bytes in, passages out. The bundle manifest's model id selects one of the configured `EmbedderProvider`s (HRP by default; hosts list the cartridge providers they compiled in), then the parity check guards the space; any mismatch degrades loudly to BM25-only, which is a supported state. The `Generator` seam is where a generator cartridge (llm/v1) plugs in. |
 | `rag-bundler` | JVM CLI: Markdown docs in, one `.lrb` bundle out, embeddings computed **in-process** through the same embedder the runtime uses (`--embedder hrp\|leaf`). |
 | `samples/corpus-java` | The demo-corpus generator: vendored [Java Version Almanac](https://javaalmanac.io) JSON (LTS releases 8–25, CC BY-SA 4.0) in, Markdown documents out — facts from the data, prose from templates in this repo, deterministic for a given snapshot. Output is checked in under `samples/docs-java`. |
@@ -111,10 +111,10 @@ Format versions: a bundle is written as the lowest version that can express it. 
 older runtimes keep reading it. With the section it is version 3, which a version-2 runtime
 refuses instead of skipping the section silently.
 
-### Quantized vector index (opt-in)
+### Quantized vector index
 
 ```bash
-./gradlew -Plocalrag.turbovec=true :rag-bundler:run --args="--docs ... --out ... --content-version 1 \
+./gradlew :rag-bundler:run --args="--docs ... --out ... --content-version 1 \
     --vector-index turbovec [--index-bits 2|3|4] [--no-float-vectors]"
 ```
 
