@@ -14,8 +14,8 @@ version = "0.1.0"
 // runtime refusal (src/main-noleaf) instead of a compile failure. The default build is unchanged.
 val noLeaf = providers.gradleProperty("localrag.noLeaf").orNull == "true"
 
-// The quantized vector index (rag-index-turbovec) needs a SKaiNET module that is not released
-// yet, so the opposite default applies: it is compiled in only with -Plocalrag.turbovec=true
+// The quantized vector index (rag-index-turbovec) needs a newer SKaiNET than the rest of this
+// build uses, so the opposite default applies: it is compiled in only with -Plocalrag.turbovec=true
 // (the same property that adds the module to the build in settings.gradle.kts). Without it
 // `--vector-index turbovec` is a clear runtime refusal (src/main-noturbovec).
 val turbovec = providers.gradleProperty("localrag.turbovec").orNull == "true"
