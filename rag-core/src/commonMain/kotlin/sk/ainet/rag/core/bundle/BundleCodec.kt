@@ -14,7 +14,8 @@ import kotlinx.serialization.json.Json
  * magic, section count, then (name, length, payload) triples — so a hex dump is self-describing
  * and a reader can skip sections it does not know. Manifest and chunks stay JSON (they are small
  * and human-checkable); the BM25 index and the vectors are binary because that is where the bytes
- * and the parse time actually are. Encoding is deterministic: identical content produces an
+ * and the parse time actually are. A prebuilt vector index, when a bundle has one, is a section
+ * of bytes this codec carries and does not read. Encoding is deterministic: identical content produces an
  * identical byte stream, which keeps bundles comparable between builds.
  */
 object BundleCodec {
@@ -28,6 +29,7 @@ object BundleCodec {
         contentVersion: Int,
         builtAt: String,
         embedding: EmbeddingInfo?,
+        vectorIndex: EncodedVectorIndex? = null,
     ): ByteArray {
         val index = Bm25Index.build(chunks)
         val snapshot = index.snapshot()
@@ -42,13 +44,24 @@ object BundleCodec {
             }
         }
 
+        require(vectorIndex == null || embedding != null) {
+            "a vector index was supplied without an embedding block; the runtime could not verify parity"
+        }
+
         val manifest = BundleManifest(
+            // The lowest version that can express the content: see CURRENT_FORMAT_VERSION.
+            bundleFormatVersion = if (vectorIndex != null) {
+                BundleManifest.CURRENT_FORMAT_VERSION
+            } else {
+                BundleManifest.SECTIONS_FORMAT_VERSION
+            },
             contentVersion = contentVersion,
             builtAt = builtAt,
             chunkCount = chunks.size,
             chunkerVersion = Chunker.VERSION,
             bm25 = Bm25Params(snapshot.k1, snapshot.b, snapshot.averageChunkLength),
             embedding = embedding,
+            vectorIndex = vectorIndex?.let { VectorIndexInfo(it.format) },
         )
 
         val sections = buildList {
@@ -57,6 +70,7 @@ object BundleCodec {
             add(BundleEntries.BM25 to Bm25Binary.encode(snapshot))
             add(BundleEntries.CLUSTERS to BundleJson.format.encodeToString(clusters).encodeToByteArray())
             if (vectors != null) add(BundleEntries.VECTORS to vectors.toLittleEndianBytes())
+            if (vectorIndex != null) add(BundleEntries.VECTOR_INDEX to vectorIndex.payload)
         }
 
         val out = ByteWriter(initialCapacity = sections.sumOf { it.second.size } + 64)
@@ -117,12 +131,32 @@ object BundleCodec {
             raw.toFloatArrayLittleEndian()
         }
 
+        val vectorIndex = sections[BundleEntries.VECTOR_INDEX]
+        if (vectorIndex != null) {
+            if (manifest.vectorIndex == null) {
+                throw BundleFormatException(
+                    "bundle carries ${BundleEntries.VECTOR_INDEX} but its manifest does not name the format",
+                )
+            }
+            if (manifest.embedding == null) {
+                throw BundleFormatException(
+                    "bundle carries ${BundleEntries.VECTOR_INDEX} but no embedding block to describe it",
+                )
+            }
+        } else if (manifest.vectorIndex != null) {
+            throw BundleFormatException(
+                "manifest names a `${manifest.vectorIndex.format}` vector index but the bundle has no " +
+                    BundleEntries.VECTOR_INDEX,
+            )
+        }
+
         return Bundle(
             manifest = manifest,
             chunks = chunks,
             bm25 = Bm25Index.from(snapshot),
             vectors = vectors,
             clusters = clusters,
+            vectorIndex = vectorIndex,
         )
     }
 

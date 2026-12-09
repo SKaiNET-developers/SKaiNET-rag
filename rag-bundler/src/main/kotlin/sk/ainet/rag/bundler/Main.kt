@@ -3,6 +3,7 @@ package sk.ainet.rag.bundler
 import sk.ainet.rag.core.bundle.BundleCodec
 import sk.ainet.rag.core.bundle.Cluster
 import sk.ainet.rag.core.bundle.EmbeddingInfo
+import sk.ainet.rag.core.bundle.EncodedVectorIndex
 import sk.ainet.rag.core.document.Chunk
 import sk.ainet.rag.core.document.Chunker
 import sk.ainet.rag.core.document.DocumentIssue
@@ -80,6 +81,15 @@ fun main(args: Array<String>) {
         vectors = embedded.second
     }
 
+    var vectorIndex: EncodedVectorIndex? = null
+    if (options.vectorIndex) {
+        val info = embedding ?: fail("--vector-index needs vectors; it cannot be combined with --no-embed")
+        vectorIndex = buildTurbovecIndex(vectors!!, info.dimensions, options.indexBits)
+        if (!options.floatVectors) vectors = null
+    } else if (!options.floatVectors) {
+        fail("--no-float-vectors leaves a bundle without any vectors unless --vector-index is given")
+    }
+
     val clusters = options.clusters?.let { path ->
         Json { ignoreUnknownKeys = true }.decodeFromString<List<Cluster>>(File(path).readText())
     } ?: emptyList()
@@ -91,6 +101,7 @@ fun main(args: Array<String>) {
         contentVersion = options.contentVersion,
         builtAt = options.builtAt ?: java.time.Instant.now().toString(),
         embedding = embedding,
+        vectorIndex = vectorIndex,
     )
     val out = File(options.out)
     out.parentFile?.mkdirs()
@@ -98,7 +109,9 @@ fun main(args: Array<String>) {
     println(
         "wrote ${out.path}: ${bytes.size} bytes, ${chunks.size} chunks from ${documents.size} documents" +
             if (embedding != null) {
-                ", ${embedding.dimensions}-d vectors (${embedding.modelId})"
+                ", ${embedding.dimensions}-d vectors (${embedding.modelId})" +
+                    (vectorIndex?.let { ", `${it.format}` index of ${it.payload.size} bytes at ${options.indexBits} bits" } ?: "") +
+                    (if (vectors == null) ", no float vectors" else "")
             } else {
                 ", BM25 only"
             },
@@ -158,6 +171,11 @@ internal data class Options(
     val builtAt: String?,
     val urlBase: String?,
     val urlSuffix: String,
+    /** Add a prebuilt quantized index (`vectors.index`) to the bundle. */
+    val vectorIndex: Boolean = false,
+    val indexBits: Int = 4,
+    /** Keep `vectors.bin` next to a prebuilt index; without one it is always kept. */
+    val floatVectors: Boolean = true,
 ) {
     companion object {
         const val USAGE: String =
@@ -165,7 +183,8 @@ internal data class Options(
                 "[--categories a,b,c] [--no-embed] [--embedder hrp|leaf] " +
                 "[--dimensions 256 (hrp only)] " +
                 "[--clusters clusters.json] [--built-at <iso-instant>] " +
-                "[--url-base <prefix>] [--url-suffix <.html>]"
+                "[--url-base <prefix>] [--url-suffix <.html>] " +
+                "[--vector-index turbovec [--index-bits 2|3|4] [--no-float-vectors]]"
 
         fun parse(args: Array<String>): Options? {
             fun value(name: String): String? =
@@ -187,6 +206,16 @@ internal data class Options(
                 builtAt = value("--built-at"),
                 urlBase = value("--url-base"),
                 urlSuffix = value("--url-suffix") ?: ".html",
+                vectorIndex = when (value("--vector-index")) {
+                    null -> false
+                    "turbovec" -> true
+                    else -> return null
+                },
+                indexBits = when (val bits = value("--index-bits")) {
+                    null -> 4
+                    else -> bits.toIntOrNull()?.takeIf { it in 2..4 } ?: return null
+                },
+                floatVectors = "--no-float-vectors" !in args,
             )
         }
     }

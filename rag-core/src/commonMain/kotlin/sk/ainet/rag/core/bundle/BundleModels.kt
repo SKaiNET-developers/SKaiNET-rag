@@ -21,6 +21,21 @@ data class EmbeddingInfo(
     val documentPrefix: String,
 )
 
+/**
+ * Describes the prebuilt vector index in the bundle's `vectors.index` section.
+ *
+ * `rag-core` does not read the section. [format] names what can: a
+ * `sk.ainet.rag.core.index.VectorIndexProvider` with the same format id. The index is built
+ * from the same vectors the [EmbeddingInfo] describes, one per chunk, in chunk order.
+ */
+@Serializable
+data class VectorIndexInfo(
+    val format: String,
+)
+
+/** A prebuilt vector index on its way into a bundle: its format id and its bytes. */
+class EncodedVectorIndex(val format: String, val payload: ByteArray)
+
 @Serializable
 data class Bm25Params(val k1: Float, val b: Float, val avgDocLength: Float)
 
@@ -33,10 +48,27 @@ data class BundleManifest(
     val chunkerVersion: Int,
     val bm25: Bm25Params,
     val embedding: EmbeddingInfo? = null,
+    // Absent from the JSON when null (explicitNulls = false), as the embedding block is.
+    val vectorIndex: VectorIndexInfo? = null,
 ) {
     companion object {
-        /** 2 = the LRB2 section container with the binary BM25 index; 1 was the upstream ZIP. */
-        const val CURRENT_FORMAT_VERSION: Int = 2
+        /**
+         * The newest version this build reads and writes.
+         *
+         * - 1 was the upstream ZIP.
+         * - 2 is the LRB2 section container with the binary BM25 index.
+         * - 3 is version 2 plus an optional `vectors.index` section, described by
+         *   [BundleManifest.vectorIndex].
+         *
+         * A bundle is written as the lowest version that can express it: one without a
+         * `vectors.index` section is written as version 2, byte for byte as before, and
+         * readers of version 2 keep reading it. A bundle with the section is version 3, which
+         * a version-2 reader refuses instead of skipping the section silently.
+         */
+        const val CURRENT_FORMAT_VERSION: Int = 3
+
+        /** The version of a bundle without a `vectors.index` section. */
+        const val SECTIONS_FORMAT_VERSION: Int = 2
     }
 }
 
@@ -97,13 +129,20 @@ data class Cluster(
     val chunkIds: List<String>,
 )
 
-/** An opened bundle. A build that produced no embeddings yields a null [vectors] — valid output. */
+/**
+ * An opened bundle. A build that produced no embeddings yields a null [vectors] — valid output.
+ *
+ * [vectorIndex] holds the bytes of the `vectors.index` section, unparsed, when the bundle has
+ * one; the manifest's [BundleManifest.vectorIndex] names their format. A bundle may carry the
+ * float [vectors], a prebuilt index, or both.
+ */
 class Bundle(
     val manifest: BundleManifest,
     val chunks: List<StoredChunk>,
     val bm25: Bm25Index,
     val vectors: FloatArray?,
     val clusters: List<Cluster>,
+    val vectorIndex: ByteArray? = null,
 )
 
 object BundleEntries {
@@ -111,5 +150,6 @@ object BundleEntries {
     const val CHUNKS = "chunks.json"
     const val BM25 = "bm25.bin"
     const val VECTORS = "vectors.bin"
+    const val VECTOR_INDEX = "vectors.index"
     const val CLUSTERS = "clusters.json"
 }

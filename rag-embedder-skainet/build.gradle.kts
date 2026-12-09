@@ -9,7 +9,7 @@ group = "sk.ainet.rag"
 version = "0.1.0"
 
 skainet {
-    // SKaiNET 0.57.0 publishes Java 21 bytecode, so this module cannot offer a lower JVM variant.
+    // SKaiNET publishes Java 21 bytecode, so this module cannot offer a lower JVM variant.
     jvmTarget = JvmTarget.JVM_21
     explicitApi = false
 }

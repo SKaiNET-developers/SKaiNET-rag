@@ -34,6 +34,7 @@ dependencies {
         // Exposes the embedding-leaf-skainet cartridge (from ~/.m2) for --embedder leaf.
         implementation(project(":rag-embedder-leaf"))
     }
+    implementation(project(":rag-index-turbovec"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(kotlin("test"))

@@ -22,6 +22,7 @@ jvm artifacts; D8 dexes Java 21 bytecode; the browser runs the retrieval stack a
 | `rag-core` | commonMain retrieval stack: tokenizer, Markdown chunker, BM25 inverted index with a **binary sparse (CSR-style) on-disk codec**, brute-force vector index, reciprocal-rank fusion, the **LRB2 bundle container**, embedding-parity contract, output gate, and the `TOOL:`/`ANSWER:` agent loop behind `Embedder`/`Generator` seams. |
 | `rag-embedder-skainet` | The deterministic hashed-random-projection embedder on SKaiNET tensors (`skainet-hrp-v1`, 256-d). The floor that makes hybrid retrieval testable, and the weight-free default every target has. |
 | `rag-embedder-leaf` | The first **neural** embedder: MongoDB's `mdbr-leaf-ir` (768-d) arriving as the `embedding-leaf-skainet` **cartridge from `~/.m2`** — the first model this skeleton consumes exactly the way the cartridge story says models are distributed. jvm + macosArm64 (tracking the cartridge's targets; iOS waits on upstream klibs). Needs the pinned model snapshot on disk; without it the bundle degrades to BM25 with a logged reason. |
+| `rag-index-turbovec` | A quantized `VectorIndex`, SKaiNET's `TurboQuantIndex` (a port of the Rust library turbovec), 2 to 4 bits per dimension instead of 32. Built at bundle time, carried in the bundle's `vectors.index` section, opened at run time through a `VectorIndexProvider`. Uses `skainet-index-turbovec` from the SKaiNET BOM. |
 | `rag-runtime` | The `LocalRag` facade: bundle bytes in, passages out. The bundle manifest's model id selects one of the configured `EmbedderProvider`s (HRP by default; hosts list the cartridge providers they compiled in), then the parity check guards the space; any mismatch degrades loudly to BM25-only, which is a supported state. The `Generator` seam is where a generator cartridge (llm/v1) plugs in. |
 | `rag-bundler` | JVM CLI: Markdown docs in, one `.lrb` bundle out, embeddings computed **in-process** through the same embedder the runtime uses (`--embedder hrp\|leaf`). |
 | `samples/corpus-java` | The demo-corpus generator: vendored [Java Version Almanac](https://javaalmanac.io) JSON (LTS releases 8–25, CC BY-SA 4.0) in, Markdown documents out — facts from the data, prose from templates in this repo, deterministic for a given snapshot. Output is checked in under `samples/docs-java`. |
@@ -96,9 +97,45 @@ Flat section table: `magic "LRB2"`, section count, then `(name, u32 length, payl
   ids per posting, exact f32 weighted frequencies. No zeros stored, no JSON parse on load,
   ranking bit-identical to the index the build produced.
 - `vectors.bin` — row-major little-endian f32, `chunkCount × dims`, pre-normalized.
+- `vectors.index` — optional (format version 3): a prebuilt vector index over the same vectors,
+  as bytes `rag-core` carries and does not read. The manifest's `vectorIndex.format` names the
+  format, and the runtime opens the section with the `VectorIndexProvider` of that format. A
+  bundle may carry `vectors.bin`, `vectors.index`, or both; without a provider for the format
+  the runtime uses `vectors.bin` if present, else BM25 only.
 - `clusters.json` — precomputed Q&A, matched by BM25 so it works with no model present.
 
 Encoding is deterministic: identical content → identical bytes.
+
+Format versions: a bundle is written as the lowest version that can express it. Without a
+`vectors.index` section that is version 2, with the same bytes as before version 3 existed, so
+older runtimes keep reading it. With the section it is version 3, which a version-2 runtime
+refuses instead of skipping the section silently.
+
+### Quantized vector index
+
+```bash
+./gradlew :rag-bundler:run --args="--docs ... --out ... --content-version 1 \
+    --vector-index turbovec [--index-bits 2|3|4] [--no-float-vectors]"
+```
+
+At run time the host lists the provider: `LocalRag.Config(vectorIndexes = listOf(TurboQuantVectorIndex.Provider))`.
+
+What to expect, measured on the demo corpus (121 chunks, 256 dimensions) and on a synthetic
+corpus of 600 clustered unit vectors:
+
+| | float vectors | 4 bits | 2 bits |
+|---|---|---|---|
+| Bundle size, demo corpus | 188 KB | 376 KB | 235 KB |
+| Same, gzip | 78 KB | 26 KB | 19 KB |
+| Recall@10 against the exhaustive search, synthetic corpus | 1.00 | 0.91 | 0.73 |
+
+The index has a fixed part, nearly all zeros, whatever the number of chunks: about 300 KB at
+256 dimensions and 4 bits, and it grows with `dims × bits`. Per chunk it needs `dims / 2 + 4`
+bytes at 3 or 4 bits and `dims / 4 + 4` at 2 bits, instead of `dims × 4`. So the raw bundle
+only gets smaller from a few hundred chunks on (about 340 at 256 dimensions and 4 bits);
+compressed in transit it is smaller from the start. Scores are approximations of the
+cosine, and the ranking can differ from the float search. The number of dimensions must be a
+multiple of 8.
 
 ## Cartridge direction
 
