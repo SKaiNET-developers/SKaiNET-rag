@@ -4,6 +4,7 @@ import sk.ainet.rag.core.bundle.BundleCodec
 import sk.ainet.rag.core.bundle.Cluster
 import sk.ainet.rag.core.bundle.EmbeddingInfo
 import sk.ainet.rag.core.bundle.EncodedVectorIndex
+import sk.ainet.rag.core.bundle.ExternalVectorIndex
 import sk.ainet.rag.core.document.Chunk
 import sk.ainet.rag.core.document.Chunker
 import sk.ainet.rag.core.document.DocumentIssue
@@ -81,14 +82,32 @@ fun main(args: Array<String>) {
         vectors = embedded.second
     }
 
-    var vectorIndex: EncodedVectorIndex? = null
-    if (options.vectorIndex) {
-        val info = embedding ?: fail("--vector-index needs vectors; it cannot be combined with --no-embed")
-        vectorIndex = buildTurbovecIndex(vectors!!, info.dimensions, options.indexBits)
-        if (!options.floatVectors) vectors = null
-    } else if (!options.floatVectors) {
-        fail("--no-float-vectors leaves a bundle without any vectors unless --vector-index is given")
+    // The vectors as a file: what an index kept outside the bundle is built from.
+    var vectorsDigest: String? = null
+    options.exportVectors?.let { path ->
+        val floats = vectors ?: fail("--export-vectors needs vectors; it cannot be combined with --no-embed")
+        val bytes = littleEndianBytes(floats)
+        File(path).apply { absoluteFile.parentFile?.mkdirs() }.writeBytes(bytes)
+        vectorsDigest = sha256(bytes)
+        println("wrote $path: ${floats.size / embedding!!.dimensions} vectors of ${embedding.dimensions} dimensions, $vectorsDigest")
     }
+
+    var vectorIndex: EncodedVectorIndex? = null
+    when (options.vectorIndex) {
+        VectorIndexKind.TURBOVEC -> {
+            val info = embedding ?: fail("--vector-index needs vectors; it cannot be combined with --no-embed")
+            vectorIndex = buildTurbovecIndex(vectors!!, info.dimensions, options.indexBits)
+        }
+        VectorIndexKind.EXTERNAL -> {
+            vectorIndex = ExternalVectorIndex.encode(
+                vectorsDigest ?: fail("--vector-index external needs --export-vectors <file>: the index is built from that file"),
+            )
+        }
+        VectorIndexKind.NONE -> if (!options.floatVectors) {
+            fail("--no-float-vectors leaves a bundle without any vectors unless --vector-index is given")
+        }
+    }
+    if (!options.floatVectors) vectors = null
 
     val clusters = options.clusters?.let { path ->
         Json { ignoreUnknownKeys = true }.decodeFromString<List<Cluster>>(File(path).readText())
@@ -110,7 +129,11 @@ fun main(args: Array<String>) {
         "wrote ${out.path}: ${bytes.size} bytes, ${chunks.size} chunks from ${documents.size} documents" +
             if (embedding != null) {
                 ", ${embedding.dimensions}-d vectors (${embedding.modelId})" +
-                    (vectorIndex?.let { ", `${it.format}` index of ${it.payload.size} bytes at ${options.indexBits} bits" } ?: "") +
+                    (when (options.vectorIndex) {
+                        VectorIndexKind.TURBOVEC -> ", `${vectorIndex!!.format}` index of ${vectorIndex.payload.size} bytes at ${options.indexBits} bits"
+                        VectorIndexKind.EXTERNAL -> ", `${vectorIndex!!.format}` reference to an index outside the bundle"
+                        VectorIndexKind.NONE -> ""
+                    }) +
                     (if (vectors == null) ", no float vectors" else "")
             } else {
                 ", BM25 only"
@@ -159,6 +182,27 @@ internal fun fail(message: String): Nothing {
     exitProcess(1)
 }
 
+/** What `--vector-index` asks for. */
+internal enum class VectorIndexKind {
+    NONE,
+
+    /** A quantized index inside the bundle (`turbovec-tv8`). */
+    TURBOVEC,
+
+    /** A reference to an index kept outside the bundle, for example in a cartridge pack (`external-v1`). */
+    EXTERNAL,
+}
+
+/** [vectors] as the bytes of `--export-vectors`: each value a little-endian float32, in order. */
+internal fun littleEndianBytes(vectors: FloatArray): ByteArray {
+    val buffer = java.nio.ByteBuffer.allocate(4 * vectors.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    buffer.asFloatBuffer().put(vectors)
+    return buffer.array()
+}
+
+internal fun sha256(bytes: ByteArray): String =
+    "sha256:" + java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
 internal data class Options(
     val docs: String,
     val out: String,
@@ -171,11 +215,13 @@ internal data class Options(
     val builtAt: String?,
     val urlBase: String?,
     val urlSuffix: String,
-    /** Add a prebuilt quantized index (`vectors.index`) to the bundle. */
-    val vectorIndex: Boolean = false,
+    /** What the bundle's `vectors.index` section holds. */
+    val vectorIndex: VectorIndexKind = VectorIndexKind.NONE,
     val indexBits: Int = 4,
     /** Keep `vectors.bin` next to a prebuilt index; without one it is always kept. */
     val floatVectors: Boolean = true,
+    /** Also write the chunk vectors to this file, as little-endian float32 rows. */
+    val exportVectors: String? = null,
 ) {
     companion object {
         const val USAGE: String =
@@ -184,7 +230,8 @@ internal data class Options(
                 "[--dimensions 256 (hrp only)] " +
                 "[--clusters clusters.json] [--built-at <iso-instant>] " +
                 "[--url-base <prefix>] [--url-suffix <.html>] " +
-                "[--vector-index turbovec [--index-bits 2|3|4] [--no-float-vectors]]"
+                "[--vector-index turbovec [--index-bits 2|3|4] | --vector-index external] " +
+                "[--export-vectors <file.f32>] [--no-float-vectors]"
 
         fun parse(args: Array<String>): Options? {
             fun value(name: String): String? =
@@ -207,8 +254,9 @@ internal data class Options(
                 urlBase = value("--url-base"),
                 urlSuffix = value("--url-suffix") ?: ".html",
                 vectorIndex = when (value("--vector-index")) {
-                    null -> false
-                    "turbovec" -> true
+                    null -> VectorIndexKind.NONE
+                    "turbovec" -> VectorIndexKind.TURBOVEC
+                    "external" -> VectorIndexKind.EXTERNAL
                     else -> return null
                 },
                 indexBits = when (val bits = value("--index-bits")) {
@@ -216,6 +264,7 @@ internal data class Options(
                     else -> bits.toIntOrNull()?.takeIf { it in 2..4 } ?: return null
                 },
                 floatVectors = "--no-float-vectors" !in args,
+                exportVectors = value("--export-vectors"),
             )
         }
     }
