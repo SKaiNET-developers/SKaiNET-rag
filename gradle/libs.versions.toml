@@ -8,6 +8,7 @@ coroutines = "1.11.0"
 kotlinxBrowser = "0.5.0"
 skainet = "0.68.0"
 cartridgeBlueprints = "0.1.0-SNAPSHOT"
+cartridgeHost = "0.5.0"
 
 [libraries]
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
@@ -21,6 +22,8 @@ skainet-backend-cpu = { group = "sk.ainet.core", name = "skainet-backend-cpu" }
 skainet-index-turbovec = { group = "sk.ainet.core", name = "skainet-index-turbovec" }
 # From ~/.m2 (skainet-cartridge-blueprints publishToMavenLocal); see settings.gradle.kts.
 cartridge-embedding-leaf = { group = "sk.ainet.cartridge", name = "embedding-leaf-skainet", version.ref = "cartridgeBlueprints" }
+# The JVM host for cartridge packs (blueprints repo: ./gradlew -p cartridge-host publishToMavenLocal).
+cartridge-host-jvm = { group = "sk.ainet.cartridge", name = "cartridge-host-jvm", version.ref = "cartridgeHost" }
 cartridge-generator-smollm2 = { group = "sk.ainet.cartridge", name = "generator-smollm2-skainet", version.ref = "cartridgeBlueprints" }
 
 [libraries.androidx-activity-compose]
